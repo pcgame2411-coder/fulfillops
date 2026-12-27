@@ -154,24 +154,31 @@ export function ReconciliationPage({ role }: { role: Role }) {
     try {
       const query = orderId.trim();
       let resolvedId: string | undefined;
-      if (/^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(query)) {
+      if (!query) throw new Error("Nhập mã đơn hàng hoặc ID.");
+      if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(query)) {
         resolvedId = query;
       } else {
-        const result = await ordersApi.listOrders({
-              page: 1,
-              page_size: 20,
-              status: "CONFIRMED",
-              q: query,
-            });
-        resolvedId = result.items.find(
-            (candidate) =>
-              candidate.order_code.toLocaleLowerCase("vi") ===
-              query.toLocaleLowerCase("vi"),
-          )?.id ?? (result.items.length === 1 ? result.items[0].id : undefined);
+        // API q searches both code and recipient name; only an exact code is safe.
+        const normalized = query.toLocaleLowerCase("vi");
+        for (let page = 1; ; page += 1) {
+          const result = await ordersApi.listOrders({
+            page,
+            page_size: 20,
+            status: "CONFIRMED",
+            q: query,
+          });
+          resolvedId = result.items.find(
+            (candidate) => candidate.order_code.toLocaleLowerCase("vi") === normalized,
+          )?.id;
+          if (resolvedId || page >= result.pagination.total_pages) break;
+        }
       }
       if (!resolvedId)
         throw new Error("Không tìm thấy đơn đã xác nhận theo mã đã nhập.");
-      setOrder(await reconciliationApi.order(resolvedId));
+      const matched = await reconciliationApi.order(resolvedId);
+      if (matched.order_status !== "CONFIRMED")
+        throw new Error("Không tìm thấy đơn đã xác nhận theo mã đã nhập.");
+      setOrder(matched);
     } catch (err) {
       setError(errorText(err, "Không thể tải đối soát đơn hàng."));
     } finally {
